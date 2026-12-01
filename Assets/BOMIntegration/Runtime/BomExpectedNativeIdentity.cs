@@ -2,7 +2,7 @@
 namespace Bom.Unity {
 public static class BomExpectedNativeIdentity {
  public const uint AbiMajor=1,AbiMinor=7,GameProtocol=9,CanonicalVersion=3;
- public const ulong BuildTag=1084034575650116723UL;
- public const string DllSha256="70b8b75feb05f53536d71b49438806113170bbc6fcb234606eddc7c59e968895";
+ public const ulong BuildTag=873015360832798402UL;
+ public const string DllSha256="a6cb164d1f9c3be1217fccbc178306845488fedb982c83c7b1f083115c0411b4";
 }
 }

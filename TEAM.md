@@ -72,6 +72,13 @@ game yourself is not one click yet: Unity's normal Build doesn't include the onl
 
 ## Known issues
 If you hit one of these, note the level, whose player, and same PC or LAN; a clip or screenshot helps most.
+- **Too many little cubes, changed 2026-12-01, tell J how it looks:** on Yard, blasts shredded earth and stone into
+  10 cm chips that kept jiggling, looked like a voxel game and cost frame time. On online levels, stone-type pieces
+  (earth, grass, stone, bedrock, steel) now break no smaller than 20 cm, blast cuts lean 10-35 degrees instead of
+  running straight, and small pieces are drawn at varied depths. Wood, glass and rubber are unchanged. Rubble now
+  piles up instead of being deleted, so it shields later bombs and the ground lasts longer.
+- **FPS drop and movement glitches in the first two-PC game (2026-11-30, Yard):** most likely the rubble above
+  (thousands of moving chips). Tell J if they're still there with the 2026-12-01 build.
 - **Movement stutter, fixed 2026-11-27, tell J if you still see it:** your player used to snap back for a moment when
   a bomb landed nearby, when the host's PC hitched, or when your own game hitched. Now prediction keeps going through
   those, and the server keeps steadier time. Note the level and whether you were host or guest. Judge it in a built
@@ -85,7 +92,6 @@ If you hit one of these, note the level, whose player, and same PC or LAN; a cli
 - **The first blast can hitch** for a frame when two game windows run on the same PC.
 - **Fixed 2026-11-24, tell J if you still see them:** the ground blowing apart after many blasts, the game getting
   slower as rubble piles up, and online play stalling during a long Unity frame.
-- **Not yet tried between two real PCs on a LAN.** Everything so far ran on one machine.
 - **After opening the project, git shows 4 deleted `PT_Nature_Free_URP_*.unitypackage.meta` files** (and sometimes a
   changed `Bedrock.mat`). Unity removes metas whose `.unitypackage` isn't in the repo. Discard those changes; don't commit them.
 

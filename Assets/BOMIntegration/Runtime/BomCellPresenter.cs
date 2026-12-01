@@ -1298,7 +1298,7 @@ namespace Bom.Unity
                     body.Pivot = w.Pivot;
                     body.Transform.SetPositionAndRotation(new Vector3(w.Pivot.x, w.Pivot.y, 0), Quaternion.identity);
                 }
-                float pieceDepth = band ? BomDepthLook.PieceDepth(pieceArea[w.Piece]) : 0;
+                float pieceDepth = band ? BomDepthLook.PieceDepth(pieceArea[w.Piece], w.Piece) : 0;
                 // Group the body's cells into chunks: by look, and spatially for large bodies so a blast only
                 // rebuilds the chunks it touched. Intact and hidden sources draw no extrusion.
                 foreach (var list in chunkCells.Values)

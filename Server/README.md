@@ -6,7 +6,7 @@ the game starts this program and the other players join it. It is built from `En
 
 | file | sha256 | built from |
 |---|---|---|
-| `BOM-server.exe` | `8aeb7e3088d65d2f1c3da1342288c30c296a13b450914066085cf83debadcc86` | Engine 9d5fbb2c (7a6b5a50 in this PR's history; b46b00e3, 0a5bd33b here, plus: a piece hanging by one glue seam gives way under its own weight), same build as bomcore.dll 70b8b75f |
+| `BOM-server.exe` | `148bc5f1ba61ccc195cba97a5d1266142f5f12814f2af022086c66e99c29960e` | Engine 74929457 (72794ce4 in this PR's history; 9d5fbb2c, 7a6b5a50 here, plus: on online levels, stone-type pieces break no smaller than 0.2 m and blast cuts lean), same build as bomcore.dll a6cb164d |
 
 The level files the server loads come from `integration/fixtures/levels/` (Yard, Bridge, Tower) and
 `integration/fixtures/network-yard/yard.json` (Classic Yard). In the Editor the game reads them from there;

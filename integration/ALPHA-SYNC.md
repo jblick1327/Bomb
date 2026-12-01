@@ -824,6 +824,22 @@ Order: P1 and P2 first (they shape every round), then P3–P5, then the owner's 
 - Noted, no task yet: the Tower is dark with tiny players, and yellow-on-yellow floor slabs merge when they pile up
   (`tower/play-host-t099.png`). Raise it with Darryn after the playtest. The first-blast hitch with two windows on one PC
   doesn't apply to separate machines.
+- [x] **P11 Yard debris** (done 2026-12-01, Claude Opus 5.5, owner: "Yes, build it" after the 2026-11-30 two-PC Yard game: FPS drop,
+  prediction glitches, too many little square cubes; `evidence/DEBRIS/`). Cause: every material broke down to the 0.1 m
+  wood width with axis-aligned cuts, and depth = width drew each chip as a cube. Fix, online levels only
+  (`level_policy.active`; legacy sandbox, its worlds and byte goldens unchanged): block materials (aspect >= 1, not
+  triangulated, rigid: stone, earth, grass, bedrock, steel) partition no smaller than 0.2 m during play and blast cuts
+  lean 10-35 degrees (`sim_destruction.odin`); presplit cells unchanged. Unity: `BomDepthLook.PieceDepth` varies a
+  narrower-than-band piece's depth +/-30% per piece id (`--bom-depth-vary`, `--bom-depth-no-vary`). Headless Yard probe,
+  60 bombs (scratch, not in repo): loose pieces 2904 -> 305, moving 1676 -> 0, world_tick mean 19.5 -> 3.8 ms (settled
+  56 -> 3 ms), blast pass mean 33 -> 20 ms (max 101 -> 27), ground removed 156 -> 67 m2 (crater per bomb on fresh ground
+  unchanged, rubble now shields). Owner chose no leaning start grid (+33% cells); shard fracture deferred. Checks: engine
+  Test 241/241, NetTest 27/27, Content, Build, Rounds (Yard forfeit + draw), front door Yard/Bridge/Tower. Prediction: not
+  required: change outside prediction scope (fracture and depth look). Perf matrix not run (frame cost only drops).
+  Shipped pair built clean from engine 74929457 (DLL a6cb164d, server 148bc5f1, build tag 873015360832798402); every
+  Unity gate ran twice, first on the dirty-tree build (acfa5867, same tag) and again on the shipped pair (`DEBRIS/clean/`).
+  Package `Windows-20261201T074100822Z` (Mono) -> `BOM-Release/BOM-Windows-2026-12-01`. Owner check: play Yard on two
+  PCs; judge the look, FPS and prediction.
 
 ## Findings (append here; newest last)
 - 2026-11-10 Claude: both playtests had 0 hash mismatches, but the server overran its tick 9 and 4 times. Darryn's
