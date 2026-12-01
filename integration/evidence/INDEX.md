@@ -50,8 +50,8 @@ New runs still write here; `.gitignore` keeps them out of the repository.
 
 ## Added after 2026-11-24 (not indexed above, not in this repository)
 
-The P1 to P10 work (2026-11-24 to 11-27: round restarts, prediction gate, camera, glue, movement stutter, tower look) wrote
-new run records. They are committed only on the owner's **local** branch `native-pump-thread` (tip 44db48e5) and are not
+The P1 to P11 work (2026-11-24 to 12-01: round restarts, prediction gate, camera, glue, movement stutter, tower look, Yard debris) wrote
+new run records. They are committed only on the owner's **local** branch `native-pump-thread` (tip 77ca1ce8) and are not
 in `INDEX-files.tsv`. `integration/ALPHA-SYNC.md` cites them as `evidence/<folder>/...`. They are not pushed anywhere;
 ask J for a copy.
 
@@ -66,6 +66,7 @@ ask J for a copy.
 | `P9` | 85 | 6.7 MB |
 | `STUTTER` | 28 | 0.1 MB |
 | `TOWER-LOOK` | 19 | 0.4 MB |
+| `DEBRIS` | 22 | 0.1 MB |
 | `VIS` | 486 | 238.6 MB |
 
 ## Commit hashes in the docs
@@ -121,3 +122,5 @@ ask J for a copy.
 | `9d5fbb2c` | `7a6b5a50` | Glue: a piece hanging by one glue seam gives way under its own weight (P6, glue bending) |
 | `2d7ec321` | `6f33c25d` | P6: ship native pair 9d5fbb2c (shelves of glue give way); package; TEAM.md |
 | `44db48e5` | `2f11fc9b` | Tower look: fill light and no sun shadows online; hitch trace reads CPU and GC |
+| `74929457` | `72794ce4` | Fracture: 0.2 m minimum and leaning blast cuts for block materials (P11, Yard debris) |
+| `77ca1ce8` | `3ba8b8f8` | P11: ship native pair 74929457 (Yard debris); depth vary; package; TEAM.md |
