@@ -32,7 +32,8 @@ The host should be a desktop on a wired connection: it runs the server and a gam
 on the host. If ping says "via DERP", the connection is relayed (often a network that blocks UDP) and play will lag.
 Say whether it was direct or DERP when you report lag.
 
-Builds for testers come as a package from J (`BOM-Windows-<date>`, with Mono and IL2CPP builds). Building the online
+Builds for testers come as a package (`BOM-Windows-<date>`, Mono; some also have IL2CPP). Download the newest from the
+repo's Releases page (github.com/jblick1327/Bomb/releases, `playtest-<date>`), or get it from J. Building the online
 game yourself is not one click yet: Unity's normal Build doesn't include the online scenes or the server.
 
 ## What's where
