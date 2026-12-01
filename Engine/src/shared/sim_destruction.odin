@@ -30,6 +30,43 @@ clip_polygon :: proc(p: Polygon, axis: int, cut: f32, keep_low: bool) -> Polygon
 	return make_polygon(points[:])
 }
 
+// Keeps the side of the line through `through` where dot(p-through,normal)<=0 (keep_low) or >=0. With an axis
+// normal this is exactly clip_polygon.
+clip_polygon_line :: proc(p: Polygon, through,normal: Vec2, keep_low: bool) -> Polygon {
+	points: [dynamic]Vec2
+	defer delete(points)
+	for i in 0..<len(p.points) {
+		a,b := p.points[i],p.points[(i+1)%len(p.points)]
+		av,bv := vdot(vsub(a,through),normal),vdot(vsub(b,through),normal)
+		if !keep_low { av = -av; bv = -bv }
+		inside_a, inside_b := av <= 0,bv <= 0
+		if inside_a { append(&points,a) }
+		if inside_a != inside_b {
+			t := av/(av-bv)
+			append(&points,vadd(a,vmul(vsub(b,a),t)))
+		}
+	}
+	return make_polygon(points[:])
+}
+
+// Owner playtest 2026-11-30 (Yard): blasts ground stone-based materials (stone, earth, grass, bedrock, steel) into
+// 0.1 m square chips that read as a voxel game, kept moving in piles and cost the client frames. During play these
+// "block" materials are no longer split into pieces narrower than BLOCK_MINIMUM_PIECE: a cell that cannot be split
+// above it is pulverised by a blast (an impact leaves it), and their cuts are angled (BLOCK_CUT_ANGLE_*). Level
+// construction (presplit) is unchanged, so every level starts with the same cells. Wood, glass and rubber are unchanged.
+// Only authoritative levels (Scene.level_policy.active: every online level) use these rules; the legacy sandbox,
+// its worlds and their byte goldens keep the old ones.
+BLOCK_MINIMUM_PIECE :: f32(0.2)
+BLOCK_CUT_ANGLE_MIN :: f32(10) // degrees from the bounding box axis
+BLOCK_CUT_ANGLE_MAX :: f32(35)
+
+block_material :: proc(m: Material) -> bool { return m.aspect_ratio>=1 && !m.triangulate && m.flexibility==0 }
+
+partition_minimum_width :: proc(s: ^Scene, m: Material, creation: bool) -> f32 {
+ if creation || !s.level_policy.active || !block_material(m) { return s.minimum_width }
+ return max(s.minimum_width,BLOCK_MINIMUM_PIECE)
+}
+
 is_convex :: proc(p: Polygon) -> bool {
 	if len(p.points) < 3 { return false }
 	sign: f32
@@ -83,15 +120,15 @@ triangulate_polygon :: proc(p: Polygon) -> [dynamic]Polygon {
  return result
 }
 
-generate_children :: proc(parent: Polygon, recipe: Material, seed: u8, minimum_width: f32 = 0,creation: bool = false) -> [dynamic]Polygon {
+generate_children :: proc(parent: Polygon, recipe: Material, seed: u8, minimum_width: f32 = 0,creation: bool = false,angled_cuts: bool = false) -> [dynamic]Polygon {
  when BOM_PROFILE { started:=time.tick_now(); defer profile_add(9,started) }
- if active_cover==nil || seed==0 { return generate_children_impl(parent,recipe,seed,minimum_width,creation) }
+ if active_cover==nil || seed==0 { return generate_children_impl(parent,recipe,seed,minimum_width,creation,angled_cuts) }
  arena:=&active_cover.generation_arena
  if arena.block_allocator.procedure==nil { mem.dynamic_arena_init(arena,block_size=65536,out_band_size=32768,alignment=64) }
  original_allocator:=context.allocator
  context.allocator=mem.dynamic_arena_allocator(arena)
  blast_scratch_active=true
- temporary:=generate_children_impl(parent,recipe,seed,minimum_width,creation)
+ temporary:=generate_children_impl(parent,recipe,seed,minimum_width,creation,angled_cuts)
  context.allocator=original_allocator
  blast_scratch_active=false
  result:[dynamic]Polygon
@@ -100,7 +137,7 @@ generate_children :: proc(parent: Polygon, recipe: Material, seed: u8, minimum_w
  return result
 }
 
-generate_children_impl :: proc(parent: Polygon, recipe: Material, seed: u8, minimum_width: f32 = 0,creation: bool = false) -> [dynamic]Polygon {
+generate_children_impl :: proc(parent: Polygon, recipe: Material, seed: u8, minimum_width: f32 = 0,creation: bool = false,angled_cuts: bool = false) -> [dynamic]Polygon {
 
  if recipe.aspect_ratio<1 { return generate_grained_children(parent,recipe,seed,minimum_width,creation) }
  result: [dynamic]Polygon
@@ -126,12 +163,28 @@ generate_children_impl :: proc(parent: Polygon, recipe: Material, seed: u8, mini
   axis:=0; width,height:=hi.x-lo.x,hi.y-lo.y
   if width<height*recipe.aspect_ratio { axis=1 }
   fraction:=0.4+0.2*f32(derive_seed(seed,u64(len(result))))/255
+  // Block materials in play: the cut leans BLOCK_CUT_ANGLE_MIN..MAX degrees off the axis, either way, through the
+  // same point. If neither leaning cut is valid, the straight cuts are tried as before.
+  angled:=angled_cuts && !creation && block_material(recipe)
+  lean:f32
+  if angled {
+   lean=math.to_radians(BLOCK_CUT_ANGLE_MIN+(BLOCK_CUT_ANGLE_MAX-BLOCK_CUT_ANGLE_MIN)*f32(derive_seed(seed,u64(len(result))+0x1000))/255)
+   if derive_seed(seed,u64(len(result))+0x2000)%2==0 { lean=-lean }
+  }
   accepted:=false
-  for attempt in 0..<2 {
+  for attempt in 0..<(angled ? 4 : 2) {
    cut_axis:=(axis+attempt)%2
    f:=fraction
    cut:=lo.x+(hi.x-lo.x)*f; if cut_axis==1 { cut=lo.y+(hi.y-lo.y)*f }
-   low,high:=clip_polygon(p,cut_axis,cut,true),clip_polygon(p,cut_axis,cut,false)
+   low,high:Polygon
+   if angled && attempt<2 {
+    c,s:=math.cos(lean),math.sin(lean)
+    through:=Vec2{cut,(lo.y+hi.y)*0.5}; normal:=Vec2{c,-s}
+    if cut_axis==1 { through=Vec2{(lo.x+hi.x)*0.5,cut}; normal=Vec2{-s,c} }
+    low,high=clip_polygon_line(p,through,normal,true),clip_polygon_line(p,through,normal,false)
+   } else {
+    low,high=clip_polygon(p,cut_axis,cut,true),clip_polygon(p,cut_axis,cut,false)
+   }
    valid:=valid_partition_half(low,minimum_width) && valid_partition_half(high,minimum_width)
    valid=valid && math.abs(polygon_area(low)+polygon_area(high)-polygon_area(p))<=max(f32(0.0000002),polygon_area(p)*0.00002)
    if valid && recipe.triangulate {
@@ -224,7 +277,8 @@ stage_failures :: proc(s: ^Scene, failures: Failures, affected: ^map[u64]bool, r
   if cacheable && active_cover.unpartitionable[id] {
    active_cover.partition_cache_hits+=1
   } else {
-   children=generate_framed(parent.outline,s.materials[parent.material],seed,s.minimum_width,creation_size>0,parent.frame)
+   block_rules:=creation_size==0 && s.level_policy.active && block_material(s.materials[parent.material])
+   children=generate_framed(parent.outline,s.materials[parent.material],seed,partition_minimum_width(s,s.materials[parent.material],creation_size>0),creation_size>0,parent.frame,block_rules)
    // During a blast, this cell's rest outline, recipe and minimum width do
    // not change. Do not repeat a failed partition during direct staging.
    if cacheable && len(children)==0 { active_cover.unpartitionable[id]=true }

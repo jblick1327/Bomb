@@ -61,10 +61,10 @@ frame_longest :: proc(p:Polygon,frame:f32)->f32 {
  if frame==0 { return longest_dimension(p) };local:=frame_polygon(p,frame);defer delete(local.points);return longest_dimension(local)
 }
 
-generate_framed :: proc(parent:Polygon,recipe:Material,seed:u8,minimum_width:f32,creation:bool,frame:f32)->[dynamic]Polygon {
- if frame==0 { return generate_children(parent,recipe,seed,minimum_width,creation) }
+generate_framed :: proc(parent:Polygon,recipe:Material,seed:u8,minimum_width:f32,creation:bool,frame:f32,angled_cuts:bool=false)->[dynamic]Polygon {
+ if frame==0 { return generate_children(parent,recipe,seed,minimum_width,creation,angled_cuts) }
  local:=frame_polygon(parent,frame);defer delete(local.points)
- children:=generate_children(local,recipe,seed,minimum_width,creation)
+ children:=generate_children(local,recipe,seed,minimum_width,creation,angled_cuts)
  // Cache by exact local vertex bits: siblings transform a new cut only once.
  restored:=make(map[Vec2]Vec2);defer delete(restored)
  for v,i in local.points { restored[v]=parent.points[i] }
