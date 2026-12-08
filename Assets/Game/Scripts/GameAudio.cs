@@ -52,8 +52,10 @@ public sealed class GameAudio : MonoBehaviour
     private enum Voice { Giggle, NearMiss, Pickup, Hurt, KnockedOut, RoundEnd }
     private const float NearMissCooldown = 2.5f;
     private const float RoundEndDelay = .6f;
+    private const double MusicScheduleLeadTime = 0.2;
 
     private AudioSource musicSource;
+    private AudioSource introSource;
     private AudioSource effectsSource;
     private AudioSource voiceSource;
     private Voice playingVoice;
@@ -61,7 +63,7 @@ public sealed class GameAudio : MonoBehaviour
     private float nextNearMissTime;
     private AudioClip lastPickupVoice;
     private readonly HashSet<Button> registeredButtons = new HashSet<Button>();
-    private Coroutine menuMusicRoutine;
+    private double menuIntroEndDspTime;
     private bool introPlayed;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -92,6 +94,7 @@ public sealed class GameAudio : MonoBehaviour
         instance = this;
         DontDestroyOnLoad(gameObject);
         musicSource = CreateSource("Music", true);
+        introSource = CreateSource("Music Intro", false);
         effectsSource = CreateSource("Effects", false);
         voiceSource = CreateSource("Voices", false);
         SceneManager.sceneLoaded += OnSceneLoaded;
@@ -288,35 +291,51 @@ public sealed class GameAudio : MonoBehaviour
 
     private void PlayMenuMusic()
     {
-        if (menuMusicRoutine != null)
-            StopCoroutine(menuMusicRoutine);
+        // A move between menu scenes must not interrupt the scheduled intro.
+        if (AudioSettings.dspTime < menuIntroEndDspTime)
+            return;
 
         if (!introPlayed && intro != null)
         {
             introPlayed = true;
-            menuMusicRoutine = StartCoroutine(PlayIntroThenMenu());
+            ScheduleIntroThenMenu();
             return;
         }
 
         PlayMusic(menuMusic);
     }
 
-    private IEnumerator PlayIntroThenMenu()
+    private void ScheduleIntroThenMenu()
     {
-        PlayMusic(intro, false);
-        yield return new WaitForSecondsRealtime(intro.length);
-        PlayMusic(menuMusic);
-        menuMusicRoutine = null;
+        introSource.Stop();
+        musicSource.Stop();
+
+        // INTRO and the menu loop are adjacent regions of the same arrangement.
+        // Schedule both on the DSP clock, not on a frame or coroutine boundary.
+        double startTime = AudioSettings.dspTime + MusicScheduleLeadTime;
+        menuIntroEndDspTime = startTime + (double)intro.samples / intro.frequency;
+
+        introSource.clip = intro;
+        introSource.loop = false;
+        introSource.PlayScheduled(startTime);
+
+        if (menuMusic != null)
+        {
+            musicSource.clip = menuMusic;
+            musicSource.loop = true;
+            musicSource.PlayScheduled(menuIntroEndDspTime);
+        }
     }
 
     // The level's music: its own track if it has one, else the game loop.
     private void PlayGameLoopMusic(AudioClip clip)
     {
-        if (menuMusicRoutine != null)
-        {
-            StopCoroutine(menuMusicRoutine);
-            menuMusicRoutine = null;
-        }
+        // Stop the intro and cancel a menu loop that has not started yet.
+        // Otherwise it could start over the gameplay music.
+        introSource.Stop();
+        if (AudioSettings.dspTime < menuIntroEndDspTime)
+            musicSource.Stop();
+        menuIntroEndDspTime = 0;
 
         PlayMusic(clip);
     }
