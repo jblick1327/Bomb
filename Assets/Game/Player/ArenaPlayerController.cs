@@ -45,10 +45,16 @@ public sealed class ArenaPlayerController : MonoBehaviour
 
     private CharacterController controller;
     private float verticalSpeed;
+    private float pushSpeed;
+    private float pushCenter;
+    private float pushOffset;
+    private float pushTimeLeft;
+    private bool triedOtherSide;
     private float coyoteRemaining;
     private float jumpBufferRemaining;
     private bool wasGrounded;
     private Animator animator;
+    private bool refreshAnimation;
     private AnimatorOverrideController modelAnimatorController;
     private ArenaSession session;
     private MaterialPropertyBlock characterColorProperties;
@@ -163,8 +169,41 @@ public sealed class ArenaPlayerController : MonoBehaviour
         CreatePlayerLabel();
     }
 
+    // Only the owning player moves. Remote copies follow normal pose updates.
+    internal void PushAside(Vector2 center, float radius, float speed)
+    {
+        if (isRemote || controller == null || !controller.enabled || pushSpeed > 0f) return;
+        Bounds capsule = controller.bounds;
+        float offset = capsule.center.x - center.x;
+        float clearance = radius + capsule.extents.x + controller.skinWidth + 0.12f;
+        // A delayed host message can arrive after the player has already escaped.
+        if (Mathf.Abs(offset) >= clearance || center.y < capsule.center.y ||
+            center.y > capsule.max.y + radius + 0.5f) return;
+        float direction = Mathf.Abs(offset) > 0.02f ? Mathf.Sign(offset) : FacingLeft ? -1f : 1f;
+        pushCenter = center.x;
+        pushOffset = direction * clearance;
+        pushSpeed = speed;
+        pushTimeLeft = (clearance + Mathf.Abs(offset)) / speed + 0.1f;
+        triedOtherSide = false;
+        verticalSpeed = Mathf.Min(verticalSpeed, 0f);
+        jumpBufferRemaining = 0f;
+    }
+
     private void Update()
     {
+        // FitToCapsule reparents the rig and samples a still pose. Wait until
+        // all child objects are active before binding it for this round.
+        if (refreshAnimation && animator != null && animator.gameObject.activeInHierarchy &&
+            animator.runtimeAnimatorController != null)
+        {
+            refreshAnimation = false;
+            animator.enabled = true;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            animator.speed = 1f;
+            animator.Rebind();
+            animator.SetBool(RunningParameter, IsRunning);
+            animator.Update(0f);
+        }
         UpdateCollectibleEffects();
         // A remote player is moved by RemotePlayerSmoother.
         if (isRemote) return;
@@ -210,7 +249,7 @@ public sealed class ArenaPlayerController : MonoBehaviour
         if (grounded && verticalSpeed < 0f)
             verticalSpeed = -2f;
 
-        if (jumpBufferRemaining > 0f && coyoteRemaining >= 0f)
+        if (pushSpeed <= 0f && jumpBufferRemaining > 0f && coyoteRemaining >= 0f)
         {
             verticalSpeed = Mathf.Sqrt(-2f * gravity * jumpHeight);
             jumpBufferRemaining = 0f;
@@ -225,7 +264,38 @@ public sealed class ArenaPlayerController : MonoBehaviour
             0f
         );
 
-        controller.Move(velocity * Time.deltaTime);
+        Vector3 motion = velocity * Time.deltaTime;
+        float startX = transform.position.x;
+        if (pushSpeed > 0f)
+        {
+            startX = controller.bounds.center.x;
+            motion.x = Mathf.MoveTowards(startX, pushCenter + pushOffset, pushSpeed * Time.deltaTime) - startX;
+        }
+        if (motion.y > 0f)
+        {
+            float rise = FallingBomb.LimitPlayerRise(controller, motion);
+            if (rise < motion.y) verticalSpeed = 0f;
+            motion.y = rise;
+        }
+        controller.Move(motion);
+        if (pushSpeed > 0f)
+        {
+            float x = controller.bounds.center.x;
+            pushTimeLeft -= Time.deltaTime;
+            if (pushTimeLeft <= 0f || Mathf.Abs(pushCenter + pushOffset - x) < 0.01f)
+                pushSpeed = 0f;
+            else if (Mathf.Abs(motion.x) > 0.001f && Mathf.Abs(x - startX) < Mathf.Abs(motion.x) * 0.1f)
+            {
+                // Against a wall, try the opposite side once. Never lock input in a tight gap.
+                if (triedOtherSide) pushSpeed = 0f;
+                else
+                {
+                    pushOffset = -pushOffset;
+                    pushTimeLeft = Mathf.Abs(pushCenter + pushOffset - x) / pushSpeed + 0.1f;
+                }
+                triedOtherSide = true;
+            }
+        }
 
         // Keep the player on the side-view plane even if a collision moves it in Z.
         Vector3 position = transform.position;
@@ -512,10 +582,13 @@ public sealed class ArenaPlayerController : MonoBehaviour
     private void OnEnable()
     {
         fixedZPosition = transform.position.z;
+        IsRunning = false;
+        refreshAnimation = true;
     }
 
     private void OnDisable()
     {
+        pushSpeed = 0f;
         verticalSpeed = 0f;
         coyoteRemaining = -1f;
         jumpBufferRemaining = 0f;

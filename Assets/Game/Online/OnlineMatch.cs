@@ -38,6 +38,7 @@ public static class OnlineMatch
         BombFuse,    // host -> all: armed bomb pose and remaining fuse
         ChooseModel, // client -> host: chosen character model
         ItemDestroyed, // host -> all: a blast destroyed an item
+        BombPush,    // host -> owner: move out from under a timed bomb
     }
 
     public enum LobbyScreen : byte { Players, ChooseLevel }
@@ -325,6 +326,18 @@ public static class OnlineMatch
         SendToClients(writer, NetworkDelivery.ReliableSequenced);
     }
 
+    public static void SendBombPush(int slot, Vector2 center, float radius, float speed)
+    {
+        if (!IsHost) return;
+        FastBufferWriter writer = Begin(Message.BombPush);
+        writer.WriteValueSafe(round);
+        writer.WriteValueSafe((byte)slot);
+        writer.WriteValueSafe(center);
+        writer.WriteValueSafe(radius);
+        writer.WriteValueSafe(speed);
+        SendToClients(writer, NetworkDelivery.ReliableSequenced);
+    }
+
     public static void SendBombFuse(int id, Vector3 position, float remaining)
     {
         if (!IsHost) return;
@@ -511,6 +524,19 @@ public static class OnlineMatch
                 reader.ReadValueSafe(out byte bombRound);
                 if (bombRound != round) return;
                 if (bombs != null) bombs.ExplodeNetworkBomb(id, center, (BombType)type, sizeScale);
+                break;
+            }
+            case Message.BombPush:
+            {
+                if (!fromHost || IsHost || arena == null || !arena.IsPlaying) return;
+                reader.ReadValueSafe(out byte pushRound);
+                reader.ReadValueSafe(out byte slot);
+                if (pushRound != round || slot != LocalSlot) return;
+                reader.ReadValueSafe(out Vector2 center);
+                reader.ReadValueSafe(out float radius);
+                reader.ReadValueSafe(out float speed);
+                ArenaPlayerController player = arena.GetPlayer(slot);
+                if (player != null && player.isActiveAndEnabled) player.PushAside(center, radius, speed);
                 break;
             }
             case Message.BombFuse:

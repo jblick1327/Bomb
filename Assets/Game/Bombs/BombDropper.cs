@@ -87,6 +87,12 @@ public sealed class BombDropper : MonoBehaviour
     [Tooltip("Countdown starts on the timed bomb's first solid impact.")]
     [SerializeField, Min(0.1f), InspectorName("Timed bomb fuse (seconds)")]
     private float timedBombFuse = 3f;
+    [Tooltip("One brief stop per timed bomb when it lands on a player.")]
+    [SerializeField, Range(0f, 0.25f)] private float timedPlayerPause = 0.08f;
+    [Tooltip("Speed in units per second when a timed bomb pushes a player aside.")]
+    [SerializeField, Range(4f, 18f)] private float timedPushSpeed = 9f;
+    internal float TimedPlayerPause => Mathf.Clamp(timedPlayerPause, 0f, 0.25f);
+    internal float TimedPushSpeed => Mathf.Clamp(timedPushSpeed, 4f, 18f);
 
     [Header("Impact bomb appearance")]
     [Tooltip("Drag a model asset or prefab from the Project window here. Its meshes, child objects, and materials are kept.")]
@@ -475,9 +481,9 @@ public sealed class BombDropper : MonoBehaviour
             if (rubble.Collider != null) Physics.IgnoreCollision(collider, rubble.Collider);
         AddBombEffects(body.transform, type);
 
-        // Online, only the host's bombs decide where they go off. Elsewhere a
-        // bomb falls through players and waits for the host's explosion.
-        if (OnlineMatch.IsRunning && !OnlineMatch.IsHost) IgnorePlayers(collider, false);
+        // Predict local head contact for timed bombs only. The host still owns
+        // the fuse, trajectory corrections and explosion.
+        if (OnlineMatch.IsRunning && !OnlineMatch.IsHost) IgnorePlayers(collider, type == BombType.Timed);
         if (type == BombType.Timed) CreateCountdownAudio(body);
         var bomb = body.AddComponent<FallingBomb>();
         bomb.NetworkId = id;

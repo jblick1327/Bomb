@@ -13,6 +13,13 @@ public sealed class FallingBomb : MonoBehaviour
     public int NetworkId { get; set; }
     private bool IsAuthority => !OnlineMatch.IsRunning || OnlineMatch.IsHost;
     private float networkSyncTimer;
+    private const float SyncInterval = 0.1f;
+    private float stepStartY;
+    private bool playerPauseUsed;
+    private float pauseLeft;
+    private float[] nextPushTime;
+    private Vector3 networkTarget;
+    private float networkMoveLeft;
 
     private void OnEnable() => active.Add(this);
 
@@ -56,6 +63,7 @@ public sealed class FallingBomb : MonoBehaviour
         fuseRemaining = fuseDuration;
         if (Type == BombType.Timed)
         {
+            stepStartY = body.position.y;
             countdownAudio = GetComponent<AudioSource>();
             CacheFlashSurfaces();
         }
@@ -99,8 +107,8 @@ public sealed class FallingBomb : MonoBehaviour
                 networkSyncTimer -= Time.deltaTime;
                 if (networkSyncTimer <= 0f)
                 {
-                    OnlineMatch.SendBombFuse(NetworkId, transform.position, fuseRemaining);
-                    networkSyncTimer = 0.1f;
+                    OnlineMatch.SendBombFuse(NetworkId, body.position, fuseRemaining);
+                    networkSyncTimer = SyncInterval;
                 }
             }
 
@@ -117,15 +125,107 @@ public sealed class FallingBomb : MonoBehaviour
         }
     }
 
+    // Controller.Move can step through a dynamic sphere before the physics
+    // solver gets a turn. Cap the jump at the sphere/capsule contact height.
+    internal static float LimitPlayerRise(CharacterController player, Vector3 motion)
+    {
+        float rise = motion.y;
+        Bounds capsule = player.bounds;
+        float radius = capsule.extents.x;
+        float headY = capsule.max.y - radius;
+        foreach (FallingBomb bomb in active)
+        {
+            if (bomb.Type != BombType.Timed || bomb.exploded || bomb.blastCollider == null) continue;
+            Bounds sphere = bomb.blastCollider.bounds;
+            if (sphere.center.y <= headY || sphere.min.y > capsule.max.y + rise) continue;
+            float dx = sphere.center.x - capsule.center.x - motion.x;
+            float dz = sphere.center.z - capsule.center.z;
+            float reach = radius + sphere.extents.x;
+            float heightSquared = reach * reach - dx * dx - dz * dz;
+            if (heightSquared <= 0f) continue;
+            float gap = sphere.center.y - headY - Mathf.Sqrt(heightSquared);
+            rise = Mathf.Min(rise, Mathf.Max(0f, gap));
+        }
+        return rise;
+    }
+
     private void FixedUpdate()
     {
-        if (!exploded && body != null && !body.isKinematic && owner != null && owner.CanRun)
-            body.AddForce(Vector3.down * fallAcceleration, ForceMode.Acceleration);
+        if (exploded || body == null || owner == null || !owner.CanRun) return;
+        if (body.isKinematic)
+        {
+            if (networkMoveLeft > 0f)
+            {
+                body.MovePosition(Vector3.Lerp(body.position, networkTarget, Time.fixedDeltaTime / networkMoveLeft));
+                networkMoveLeft -= Time.fixedDeltaTime;
+            }
+            return;
+        }
+        if (Type == BombType.Timed)
+        {
+            stepStartY = body.position.y;
+            if (pauseLeft > 0.0001f)
+            {
+                pauseLeft -= Time.fixedDeltaTime;
+                body.constraints |= RigidbodyConstraints.FreezePositionY;
+                return;
+            }
+            if ((body.constraints & RigidbodyConstraints.FreezePositionY) != 0)
+                body.constraints &= ~RigidbodyConstraints.FreezePositionY;
+        }
+        body.AddForce(Vector3.down * fallAcceleration, ForceMode.Acceleration);
+    }
+
+    private void OnCollisionStay(Collision collision)
+    {
+        if (Type == BombType.Timed && !exploded && owner != null && owner.CanRun)
+            HandlePlayerContact(collision);
+    }
+
+    private void HandlePlayerContact(Collision collision)
+    {
+        if (body.isKinematic || !(collision.collider is CharacterController player)) return;
+        // The solver may already have moved the sphere up before the callback.
+        if (body.position.y > stepStartY)
+        {
+            Vector3 position = body.position;
+            position.y = stepStartY;
+            body.position = position;
+        }
+        if (body.linearVelocity.y > 0f) body.linearVelocity = new Vector3(body.linearVelocity.x, 0f, 0f);
+        for (int i = 0; i < collision.contactCount; i++)
+        {
+            if (collision.GetContact(i).normal.y < 0.15f) continue;
+            if (IsAuthority && player.TryGetComponent(out ArenaPlayerController target))
+            {
+                int slot = target.PlayerNumber - 1;
+                nextPushTime ??= new float[4];
+                if (Time.time >= nextPushTime[slot])
+                {
+                    nextPushTime[slot] = Time.time + 0.35f;
+                    Bounds sphere = blastCollider.bounds;
+                    if (target.IsRemote)
+                        OnlineMatch.SendBombPush(slot, sphere.center, sphere.extents.x, owner.TimedPushSpeed);
+                    else
+                        target.PushAside(sphere.center, sphere.extents.x, owner.TimedPushSpeed);
+                }
+            }
+            if (!playerPauseUsed)
+            {
+                playerPauseUsed = true;
+                pauseLeft = owner.TimedPlayerPause;
+                body.linearVelocity = Vector3.zero;
+                networkSyncTimer = 0f;
+            }
+            break;
+        }
     }
 
     private void OnCollisionEnter(Collision collision)
     {
-        if (exploded || owner == null || !owner.CanRun || !IsAuthority) return;
+        if (exploded || owner == null || !owner.CanRun) return;
+        if (Type == BombType.Timed) HandlePlayerContact(collision);
+        if (!IsAuthority) return;
         if (collision.collider.GetComponentInParent<GroundRubble>() != null) return;
 
         if (Type == BombType.Timed)
@@ -138,8 +238,8 @@ public sealed class FallingBomb : MonoBehaviour
                 if (countdownAudio != null) countdownAudio.Play();
                 if (OnlineMatch.IsRunning)
                 {
-                    OnlineMatch.SendBombFuse(NetworkId, transform.position, fuseRemaining);
-                    networkSyncTimer = 0.1f;
+                    OnlineMatch.SendBombFuse(NetworkId, body.position, fuseRemaining);
+                    networkSyncTimer = SyncInterval;
                 }
             }
             return;
@@ -190,15 +290,19 @@ public sealed class FallingBomb : MonoBehaviour
             if (countdownAudio != null) countdownAudio.Play();
         }
         fuseRemaining = Mathf.Max(0f, remaining);
-        if (body != null)
+        if (!body.isKinematic)
         {
             // While armed, the visual follows the host instead of simulating
             // different player collisions or unsupported ground on each client.
             body.collisionDetectionMode = CollisionDetectionMode.Discrete;
+            body.constraints = RigidbodyConstraints.FreezeRotation | RigidbodyConstraints.FreezePositionZ;
             body.isKinematic = true;
             body.position = position;
+            transform.position = position;
+            return;
         }
-        transform.position = position;
+        networkTarget = position;
+        networkMoveLeft = SyncInterval;
     }
 
     private void OnDestroy()
