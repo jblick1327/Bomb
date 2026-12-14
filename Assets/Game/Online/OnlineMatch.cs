@@ -73,6 +73,7 @@ public static class OnlineMatch
     private static byte round;
     private static bool startPending;
     private static byte pendingRound;
+    internal static float RoundBombAngle { get; private set; }
     private static float readyDeadline;
     private static Runner runner;
 
@@ -170,6 +171,7 @@ public static class OnlineMatch
         arena = null;
         bombs = null;
         round = 0;
+        RoundBombAngle = 0f;
         startPending = false;
         readyClients.Clear();
         readyDeadline = Time.unscaledTime + ReadyTimeout;
@@ -193,7 +195,7 @@ public static class OnlineMatch
         else
         {
             SendToHost(Begin(Message.Ready), NetworkDelivery.ReliableSequenced);
-            if (startPending) ApplyStart(pendingRound);
+            if (startPending) ApplyStart(pendingRound, RoundBombAngle);
         }
     }
 
@@ -210,14 +212,18 @@ public static class OnlineMatch
     {
         if (!IsHost || arena == null) return;
         byte next = (byte)(round + 1);
+        float angle = bombs != null ? bombs.RollFallAngle() : 0f;
         FastBufferWriter writer = Begin(Message.Start);
         writer.WriteValueSafe(next);
+        writer.WriteValueSafe(angle);
         SendToClients(writer, NetworkDelivery.ReliableSequenced);
-        ApplyStart(next);
+        ApplyStart(next, angle);
     }
 
-    private static void ApplyStart(byte newRound)
+    private static void ApplyStart(byte newRound, float angle)
     {
+        // Keep the signed angle even if Start arrives before the arena loads.
+        RoundBombAngle = angle;
         if (arena == null)
         {
             // Still loading: start as soon as the level is ready.
@@ -338,13 +344,14 @@ public static class OnlineMatch
         SendToClients(writer, NetworkDelivery.ReliableSequenced);
     }
 
-    public static void SendBombFuse(int id, Vector3 position, float remaining)
+    public static void SendBombFuse(int id, Vector3 position, float remaining, bool landed)
     {
         if (!IsHost) return;
         FastBufferWriter writer = Begin(Message.BombFuse);
         writer.WriteValueSafe(id);
         writer.WriteValueSafe(position);
         writer.WriteValueSafe(remaining);
+        writer.WriteValueSafe(landed);
         writer.WriteValueSafe(round);
         SendToClients(writer, NetworkDelivery.ReliableSequenced);
     }
@@ -471,7 +478,8 @@ public static class OnlineMatch
             {
                 if (!fromHost || IsHost) return;
                 reader.ReadValueSafe(out byte newRound);
-                ApplyStart(newRound);
+                reader.ReadValueSafe(out float angle);
+                ApplyStart(newRound, angle);
                 break;
             }
             case Message.State:
@@ -545,9 +553,10 @@ public static class OnlineMatch
                 reader.ReadValueSafe(out int id);
                 reader.ReadValueSafe(out Vector3 position);
                 reader.ReadValueSafe(out float remaining);
+                reader.ReadValueSafe(out bool landed);
                 reader.ReadValueSafe(out byte bombRound);
                 if (bombRound != round) return;
-                if (bombs != null) bombs.StartNetworkBombFuse(id, position, remaining);
+                if (bombs != null) bombs.StartNetworkBombFuse(id, position, remaining, landed);
                 break;
             }
             case Message.Take:

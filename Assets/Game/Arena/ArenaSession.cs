@@ -402,6 +402,9 @@ public sealed class ArenaSession : MonoBehaviour
         StateChanged?.Invoke(State);
     }
 
+    internal float PlayerSpawnY => useScenePlayerSpawnHeight ? scenePlayerSpawnHeight
+        : layout.PlayerSpawn.y + (SceneManager.GetActiveScene().name == "YardLevel" ? 0.75f : 0f);
+
     private void ResetPlayer(ArenaPlayerController player, float xOffset)
     {
         if (player == null || layout == null) return;
@@ -414,10 +417,7 @@ public sealed class ArenaSession : MonoBehaviour
         Vector3 spawn = layout.PlayerSpawn;
         spawn.x += xOffset;
 
-        if (useScenePlayerSpawnHeight)
-            spawn.y = scenePlayerSpawnHeight;
-        else if (SceneManager.GetActiveScene().name == "YardLevel")
-            spawn.y += 0.75f;
+        spawn.y = PlayerSpawnY;
 
         player.transform.position = spawn;
         controller.enabled = true;

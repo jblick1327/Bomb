@@ -20,7 +20,7 @@ public sealed class FallingCollectibleItem : MonoBehaviour
     private BombDropper owner;
     private Rigidbody body;
     private SphereCollider pickupCollider;
-    private float fallAcceleration;
+    private Vector3 fallAcceleration;
     private bool collected;
     private bool landed;
     private Collider landingSurface;
@@ -37,7 +37,7 @@ public sealed class FallingCollectibleItem : MonoBehaviour
         owner = dropper;
         body = GetComponent<Rigidbody>();
         pickupCollider = GetComponent<SphereCollider>();
-        fallAcceleration = acceleration;
+        fallAcceleration = new Vector3(dropper.FallSlope * acceleration, -acceleration, 0f);
         Destroy(gameObject, lifetime);
     }
 
@@ -45,7 +45,7 @@ public sealed class FallingCollectibleItem : MonoBehaviour
     {
         if (!collected && !landed && body != null && owner != null && owner.CanRun)
         {
-            body.AddForce(Vector3.down * fallAcceleration, ForceMode.Acceleration);
+            body.AddForce(fallAcceleration, ForceMode.Acceleration);
 
             if (owner.IsBelowArena(transform.position))
             {

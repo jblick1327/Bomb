@@ -57,6 +57,18 @@ public sealed class BombDropper : MonoBehaviour
     [Tooltip("Positive downward acceleration. Bombs use this instead of Physics gravity.")]
     [SerializeField, Min(0.1f), InspectorName("Fall acceleration (units/s²)")]
     private float fallAcceleration = 18f;
+    private const float FallAngleLimit = 30f;
+    [Tooltip("Smallest angle from straight down for bombs and items. Rolled once per round.")]
+    [SerializeField, Range(0f, FallAngleLimit)] private float minimumFallAngle = 0f;
+    [Tooltip("Largest angle from straight down. Left or right is chosen independently.")]
+    [SerializeField, Range(0f, FallAngleLimit)] private float maximumFallAngle = FallAngleLimit;
+    [Tooltip("Extra speed for bombs and items at 30 degrees. Smaller angles get a smaller boost. Zero disables it.")]
+    [SerializeField, Range(0f, 25f), InspectorName("Speed boost at 30° (%)")]
+    private float angleSpeedBoostPercent = 10f;
+    private float fallAccelerationScale = 1f;
+    private float RoundFallAcceleration => fallAcceleration * fallAccelerationScale;
+    internal float FallSlope { get; private set; }
+    private Collider entryWall;
     [SerializeField, Min(1f), InspectorName("Maximum lifetime (seconds)")]
     private float bombLifetime = 15f;
     [Header("Collectible item drops")]
@@ -87,11 +99,8 @@ public sealed class BombDropper : MonoBehaviour
     [Tooltip("Countdown starts on the timed bomb's first solid impact.")]
     [SerializeField, Min(0.1f), InspectorName("Timed bomb fuse (seconds)")]
     private float timedBombFuse = 3f;
-    [Tooltip("One brief stop per timed bomb when it lands on a player.")]
-    [SerializeField, Range(0f, 0.25f)] private float timedPlayerPause = 0.08f;
     [Tooltip("Speed in units per second when a timed bomb pushes a player aside.")]
     [SerializeField, Range(4f, 18f)] private float timedPushSpeed = 9f;
-    internal float TimedPlayerPause => Mathf.Clamp(timedPlayerPause, 0f, 0.25f);
     internal float TimedPushSpeed => Mathf.Clamp(timedPushSpeed, 4f, 18f);
 
     [Header("Impact bomb appearance")]
@@ -204,8 +213,29 @@ public sealed class BombDropper : MonoBehaviour
         dropTimer = Random.Range(minInterval, maxInterval);
     }
 
+    internal float RollFallAngle()
+    {
+        float min = Mathf.Clamp(minimumFallAngle, 0f, FallAngleLimit);
+        float max = Mathf.Clamp(maximumFallAngle, 0f, FallAngleLimit);
+        float degrees = Random.Range(Mathf.Min(min, max), Mathf.Max(min, max));
+        return Random.value < 0.5f ? -degrees : degrees;
+    }
+
     public void ResetSpawnRamp()
     {
+        float angle = OnlineMatch.IsRunning ? OnlineMatch.RoundBombAngle : RollFallAngle();
+        FallSlope = Mathf.Tan(angle * Mathf.Deg2Rad);
+        float incline = Mathf.Clamp01(Mathf.Abs(angle) / FallAngleLimit);
+        float speed = 1f + 0.01f * angleSpeedBoostPercent * incline * incline;
+        // From rest, speed at a given distance scales with the square root
+        // of acceleration. Both axes use this factor to preserve the angle.
+        fallAccelerationScale = speed * speed;
+        entryWall = null;
+        if (layout != null && FallSlope != 0f)
+        {
+            Transform wall = layout.transform.Find(FallSlope > 0f ? "Left Wall" : "Right Wall");
+            if (wall != null) entryWall = wall.GetComponent<Collider>();
+        }
         roundElapsedTime = 0f;
         DroppedBombCount = 0;
         DroppedItemCount = 0;
@@ -224,14 +254,11 @@ public sealed class BombDropper : MonoBehaviour
 
     public FallingCollectibleItem SpawnCollectible()
     {
-        if (!CanRun || layout == null)
+        if (!CanRun || layout == null || (OnlineMatch.IsRunning && !OnlineMatch.IsHost))
             return null;
 
-        float leftEdge = layout.LeftEdge;
-        float rightEdge = layout.RightEdge;
-        float minX = leftEdge + itemRadius + spawnEdgePadding;
-        float maxX = rightEdge - itemRadius - spawnEdgePadding;
-        float x = Random.Range(Mathf.Min(minX, maxX), Mathf.Max(minX, maxX));
+        GetSpawnRange(out float minX, out float maxX);
+        float x = Random.Range(minX, maxX);
         CollectibleItemType type = PickCollectibleType();
         int id = nextNetworkId++;
         FallingCollectibleItem item = SpawnItem(type, x, id);
@@ -250,7 +277,7 @@ public sealed class BombDropper : MonoBehaviour
     private FallingCollectibleItem SpawnItem(CollectibleItemType type, float x, int id)
     {
         GameObject body = SpawnPrefab(GetItemVisualPrefab(type), GetTransientRoot(),
-            layout.Origin + new Vector3(x, layout.Height + dropHeightAboveArena, 0f),
+            GetLaunchPosition(x),
             itemVisualScale, type + " Collectible");
         if (body == null)
         {
@@ -260,21 +287,16 @@ public sealed class BombDropper : MonoBehaviour
 
         Collider collider = PreparePhysicsCollider(body, itemRadius);
         FitColliderToVisual(body, (SphereCollider)collider, itemRadius);
-        Rigidbody rigidbody = body.AddComponent<Rigidbody>();
-        rigidbody.useGravity = false;
-        rigidbody.constraints = RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezePositionZ | RigidbodyConstraints.FreezeRotation;
-        rigidbody.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-        rigidbody.interpolation = RigidbodyInterpolation.Interpolate;
-        if (upperBoundary != null) Physics.IgnoreCollision(collider, upperBoundary);
+        ConfigureFallingBody(body, collider);
 
         // Remote players are only pictures of where someone else is, so
         // items pass through them.
-        IgnorePlayers(collider, true);
+        SetPlayerCollisions(collider, false, remoteOnly: true);
 
         body.AddComponent<CollectibleItemTypeHolder>().Type = type;
         body.AddComponent<ItemAura>().Initialize(type);
         FallingCollectibleItem item = body.AddComponent<FallingCollectibleItem>();
-        item.Initialize(this, fallAcceleration, itemLifetime);
+        item.Initialize(this, RoundFallAcceleration, itemLifetime);
         item.NetworkId = id;
         networkItems[id] = item;
         DroppedItemCount++;
@@ -326,14 +348,14 @@ public sealed class BombDropper : MonoBehaviour
         }
     }
 
-    private void IgnorePlayers(Collider collider, bool remoteOnly)
+    internal void SetPlayerCollisions(Collider collider, bool enabled, bool remoteOnly = false)
     {
         if (session == null || collider == null) return;
         foreach (ArenaPlayerController target in session.Players)
         {
             if (target == null || remoteOnly && !target.IsRemote) continue;
             CharacterController body = target.GetComponent<CharacterController>();
-            if (body != null) Physics.IgnoreCollision(collider, body);
+            if (body != null) Physics.IgnoreCollision(collider, body, !enabled);
         }
     }
 
@@ -442,12 +464,24 @@ public sealed class BombDropper : MonoBehaviour
         return DropBomb(type);
     }
 
+    // Project the playable width back to launch height. Steep paths may
+    // enter through the near wall instead of crossing the top of the arena.
+    private void GetSpawnRange(out float minX, out float maxX)
+    {
+        float targetY = session != null ? session.PlayerSpawnY : layout.PlayerSpawn.y;
+        float travel = Mathf.Max(0f, layout.Origin.y + layout.Height + dropHeightAboveArena - targetY);
+        float offset = travel * FallSlope;
+        float margin = Mathf.Min(Mathf.Max(bombRadius, itemRadius) + spawnEdgePadding,
+            (layout.RightEdge - layout.LeftEdge) * 0.5f);
+        minX = layout.LeftEdge + margin - offset;
+        maxX = layout.RightEdge - margin - offset;
+    }
+
     public FallingBomb DropBomb(BombType type)
     {
         if (!CanRun || layout == null || (OnlineMatch.IsRunning && !OnlineMatch.IsHost)) return null;
-        float minX = layout.LeftEdge + bombRadius + spawnEdgePadding;
-        float maxX = layout.RightEdge - bombRadius - spawnEdgePadding;
-        float x = Random.Range(Mathf.Min(minX, maxX), Mathf.Max(minX, maxX));
+        GetSpawnRange(out float minX, out float maxX);
+        float x = Random.Range(minX, maxX);
         int id = nextNetworkId++;
         FallingBomb dropped = SpawnBomb(x, id, type);
         if (dropped != null && OnlineMatch.IsRunning) OnlineMatch.SendBombSpawn(id, x, type);
@@ -462,32 +496,46 @@ public sealed class BombDropper : MonoBehaviour
         if (CanRun && layout != null && !networkBombs.ContainsKey(id)) SpawnBomb(x, id, type);
     }
 
+    private Vector3 GetLaunchPosition(float x)
+    {
+        Vector3 origin = layout.Origin;
+        return new Vector3(x, origin.y + layout.Height + dropHeightAboveArena, origin.z);
+    }
+
+    private void ConfigureFallingBody(GameObject body, Collider collider)
+    {
+        var rigidbody = body.AddComponent<Rigidbody>();
+        rigidbody.useGravity = false;
+        rigidbody.constraints = RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezePositionZ | RigidbodyConstraints.FreezeRotation;
+        if (FallSlope != 0f) rigidbody.constraints &= ~RigidbodyConstraints.FreezePositionX;
+        rigidbody.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+        rigidbody.interpolation = RigidbodyInterpolation.Interpolate;
+        if (upperBoundary != null) Physics.IgnoreCollision(collider, upperBoundary);
+        if (entryWall != null) Physics.IgnoreCollision(collider, entryWall);
+    }
+
     private FallingBomb SpawnBomb(float x, int id, BombType type)
     {
         var body = new GameObject(type == BombType.Timed ? "Timed Bomb" : "Impact Bomb");
-        body.transform.position = layout.Origin + new Vector3(x, layout.Height + dropHeightAboveArena, 0f);
+        body.transform.position = GetLaunchPosition(x);
         body.transform.SetParent(GetTransientRoot(), true);
         var collider = body.AddComponent<SphereCollider>();
         collider.radius = bombRadius;
         CreateBombVisual(body.transform, type);
         FitBombCollider(body.transform, collider);
-        var rigidbody = body.AddComponent<Rigidbody>();
-        rigidbody.useGravity = false;
-        rigidbody.constraints = RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezePositionZ | RigidbodyConstraints.FreezeRotation;
-        rigidbody.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-        rigidbody.interpolation = RigidbodyInterpolation.Interpolate;
-        if (upperBoundary != null) Physics.IgnoreCollision(collider, upperBoundary);
+        ConfigureFallingBody(body, collider);
         foreach (GroundRubble rubble in GroundRubble.Active)
             if (rubble.Collider != null) Physics.IgnoreCollision(collider, rubble.Collider);
         AddBombEffects(body.transform, type);
 
-        // Predict local head contact for timed bombs only. The host still owns
-        // the fuse, trajectory corrections and explosion.
-        if (OnlineMatch.IsRunning && !OnlineMatch.IsHost) IgnorePlayers(collider, type == BombType.Timed);
+        // Time bombs detect players separately, so the solver never transfers
+        // a player's motion to the bomb. Impact bomb hits remain host-only.
+        if (type == BombType.Timed || (OnlineMatch.IsRunning && !OnlineMatch.IsHost))
+            SetPlayerCollisions(collider, false);
         if (type == BombType.Timed) CreateCountdownAudio(body);
         var bomb = body.AddComponent<FallingBomb>();
         bomb.NetworkId = id;
-        bomb.Initialize(this, fallAcceleration, bombLifetime, type, timedBombFuse);
+        bomb.Initialize(this, RoundFallAcceleration, bombLifetime, type, timedBombFuse);
         networkBombs[id] = bomb;
         DroppedBombCount++;
         return bomb;
@@ -517,11 +565,11 @@ public sealed class BombDropper : MonoBehaviour
         bomb.gameObject.AddComponent<TimedBombFx>().Initialize(sparks, lethalRadius * GetExplosionScale(BombType.Timed), frontOffset);
     }
 
-    public void StartNetworkBombFuse(int id, Vector3 position, float remaining)
+    public void StartNetworkBombFuse(int id, Vector3 position, float remaining, bool landed)
     {
         if (!CanRun) return;
         if (networkBombs.TryGetValue(id, out FallingBomb bomb) && bomb != null)
-            bomb.ApplyNetworkFuse(position, remaining);
+            bomb.ApplyNetworkFuse(position, remaining, landed);
     }
 
     public void ForgetNetworkBomb(int id)
@@ -959,10 +1007,9 @@ public sealed class BombDropper : MonoBehaviour
     {
         if (!showSizePreviews || layout == null) return;
         Vector3 origin = layout.Origin;
-        float minX = layout.LeftEdge + bombRadius + spawnEdgePadding;
-        float maxX = layout.RightEdge - bombRadius - spawnEdgePadding;
+        GetSpawnRange(out float minX, out float maxX);
         Gizmos.color = Color.yellow;
-        float y = layout.CameraBounds.max.y + dropHeightAboveArena;
+        float y = origin.y + layout.Height + dropHeightAboveArena;
         Gizmos.DrawLine(new Vector3(minX, y, origin.z), new Vector3(maxX, y, origin.z));
         Vector2 center = (Vector2)origin + Vector2.up * layout.GroundTop;
         DrawBlastPreview(center, origin.z, GetExplosionScale(BombType.Impact), Color.cyan, Color.red);

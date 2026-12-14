@@ -177,7 +177,7 @@ public sealed class ArenaPlayerController : MonoBehaviour
         float offset = capsule.center.x - center.x;
         float clearance = radius + capsule.extents.x + controller.skinWidth + 0.12f;
         // A delayed host message can arrive after the player has already escaped.
-        if (Mathf.Abs(offset) >= clearance || center.y < capsule.center.y ||
+        if (Mathf.Abs(offset) >= clearance || center.y < capsule.min.y - radius ||
             center.y > capsule.max.y + radius + 0.5f) return;
         float direction = Mathf.Abs(offset) > 0.02f ? Mathf.Sign(offset) : FacingLeft ? -1f : 1f;
         pushCenter = center.x;
